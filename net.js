@@ -3,7 +3,7 @@
    relay when the phone networks do not let them. Addresses and passwords: online.json, beside this file (made by build.py, never in git). */
 (() => {
   const PRE = 'westwilds-6-', FAST = 900, LIMIT = 60000;
-  let settings = null, peer = null, sure = null, fast = null, state = 'idle', turn = 0, inbox = [], run = 0;
+  let settings = null, peer = null, sure = null, fast = null, state = 'idle', turn = 0, inbox = [], run = 0, held = -1, heard = 0;
   const say = s => { state = s; };
   const lib = () => window.Peer ? Promise.resolve() : new Promise((ok, no) => {
     const s = document.createElement('script'); s.src = 'peerjs.min.js'; s.onload = () => window.Peer ? ok() : no(new Error('no Peer')); s.onerror = () => no(new Error('blocked')); document.head.append(s);
@@ -23,7 +23,7 @@
     if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) return;                    /* only bytes are ours */
     const u8 = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     if (u8.length > LIMIT || inbox.length > 600) return;
-    inbox.push(kind + b64(u8));
+    heard = performance.now(); inbox.push(kind + b64(u8));
   }
   function line(c, mine) {
     if (sure && sure !== c) try { sure.close(); } catch (e) {}
@@ -34,7 +34,7 @@
       const f = c.peerConnection.createDataChannel('fast', { negotiated: true, id: FAST, ordered: false, maxRetransmits: 0 });
       f.binaryType = 'arraybuffer';
       f.onmessage = e => got('f', e.data);
-      f.onopen = () => { if (sure !== c) return; fast = f; inbox = []; turn++; say('open'); };        /* both channels: now it is a line */
+      f.onopen = () => { if (sure !== c) return; fast = f; inbox = []; heard = performance.now(); turn++; say('open'); };        /* both channels: now it is a line */
     };
     c.on('open', open); if (c.open) open();
     c.on('data', d => { if (sure === c) got('s', d); });
@@ -43,16 +43,20 @@
     c.peerConnection && c.peerConnection.addEventListener('connectionstatechange', () => { if (['failed', 'closed'].includes(c.peerConnection.connectionState)) end(); });
   }
   async function start(code, host) {
+    if (host && held === run && peer && !peer.destroyed && peer.id === PRE + code) {      /* the room is still ours: giving the code back and asking for it again could lose it */
+      const c = sure; sure = fast = null; inbox = []; if (c) try { c.close(); } catch (e) {}
+      say('waiting'); return;
+    }
     const mine = ++run;
     stop(); say('waiting');
     try {
       await lib(); const cfg = await config();
       if (mine !== run) return;
-      const id = PRE + code, p = peer = new window.Peer(host ? id : undefined, { debug: 0, config: cfg, ...(settings.signal || {}) });
+      held = mine; const id = PRE + code, p = peer = new window.Peer(host ? id : undefined, { debug: 0, config: cfg, ...(settings.signal || {}) });
       p.on('open', () => { if (mine === run && !host) line(p.connect(id, { reliable: true, serialization: 'raw' }), mine); });
       p.on('connection', c => {
         if (mine !== run || !host) return c.close();
-        if (sure && fast && fast.readyState === 'open' && sure.peer !== c.peer && state === 'open') return c.close();        /* two only */
+        if (sure && fast && fast.readyState === 'open' && sure.peer !== c.peer && state === 'open' && performance.now() - heard < 4000) return c.close();        /* two only; but a line gone silent makes room for the friend who comes back */
         line(c, mine);
       });
       p.on('error', e => {
