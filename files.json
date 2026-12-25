@@ -1,0 +1,26 @@
+{
+ "engine": {
+  "size": 37685705,
+  "gzip": true,
+  "parts": [
+   [
+    "engine-99962b29z-0.bin",
+    9393214
+   ]
+  ]
+ },
+ "game": {
+  "size": 12304608,
+  "gzip": true,
+  "parts": [
+   [
+    "game-dc8fb705z-0.bin",
+    10485760
+   ],
+   [
+    "game-dc8fb705z-1.bin",
+    584035
+   ]
+  ]
+ }
+}

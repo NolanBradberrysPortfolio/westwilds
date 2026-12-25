@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Westwilds</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#182420">
+<style>
+:root{color-scheme:dark;--ground:#182420;--plum:#3a1c22;--peach:#ffd2a1;--sun:#f6a14b;--leaf:#a9cf78}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--ground);color:var(--peach);font:17px/1.45 ui-rounded,"Trebuchet MS","Segoe UI",system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+canvas{position:fixed;left:0;top:0;display:block;image-rendering:pixelated;touch-action:none;outline:0;transform-origin:0 0}
+.sheet{position:fixed;inset:0;display:grid;place-items:center;padding:16px;text-align:center;z-index:2}
+.sheet[hidden]{display:none}
+#start{background:var(--ground) url(cover.png) center/cover no-repeat;image-rendering:pixelated;align-items:end;padding-bottom:max(20px,5vh)}
+#box{width:min(520px,100%);background:var(--peach);color:var(--plum);border:3px solid var(--plum);border-radius:14px;padding:12px 18px 16px;box-shadow:0 6px 0 #0006}
+h1{margin:0;font-size:clamp(26px,5vw,36px);line-height:1.1;text-wrap:balance}
+p{margin:6px 0 0}
+#bar{height:18px;margin-top:12px;border:3px solid var(--plum);border-radius:10px;overflow:hidden;background:#fff3dc}
+#fill{height:100%;width:0;background:var(--sun)}
+button{font:inherit;font-weight:700;min-height:48px;padding:8px 26px;margin-top:12px;border:3px solid var(--plum);border-radius:12px;background:var(--sun);color:var(--plum);touch-action:manipulation;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.plain{background:#0000;color:inherit;border-color:currentColor;font-weight:400}
+#turn,#broken{background:var(--ground);z-index:3}
+#broken{z-index:4;user-select:text;-webkit-user-select:text;overflow:auto;touch-action:auto}
+#turn svg{width:min(44vw,190px);height:auto}
+#detail{white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;font-size:13px;opacity:.85;max-width:640px}
+#edge{position:fixed;inset:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" width="32" height="32"></canvas>
+<div id="edge"></div>
+
+<main id="start" class="sheet">
+  <div id="box">
+    <h1>The Westwilds</h1>
+    <p id="say">Packing the bag…</p>
+    <div id="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div>
+    <button id="go" hidden>Tap to start</button>
+  </div>
+</main>
+
+<section id="turn" class="sheet" hidden>
+  <div>
+    <svg viewBox="0 0 190 120" aria-hidden="true" fill="none" stroke="#ffd2a1" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="14" y="14" width="48" height="92" rx="8" opacity=".45"/>
+      <rect x="84" y="44" width="92" height="48" rx="8" fill="#a9cf78" stroke="#ffd2a1"/>
+      <path d="M72 22c22-10 44-6 58 8m0-14v14h-14"/>
+    </svg>
+    <h1>Please turn your phone</h1>
+    <p>The meadow is wide. It fits best sideways.</p>
+    <button id="tilt" class="plain">My screen doesn’t turn</button>
+  </div>
+</section>
+
+<section id="broken" class="sheet" hidden>
+  <div>
+    <h1 id="why">Something went wrong</h1>
+    <p id="hint"></p>
+    <button id="again">Try again</button>
+    <p id="detail"></p>
+  </div>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const canvas = $('canvas'), log = [], T0 = Date.now();
+let running = false, started = false, broken = false, size = [0, 0], dot = 1;
+
+/* ---- what went wrong, kept for the readout (five quick taps on the hearts) */
+const note = (...a) => {
+  const text = a.map(x => x && x.message ? x.message : String(x)).join(' ').slice(0, 300);
+  if (log[log.length - 1] !== text) log.push(text);
+  if (log.length > 40) log.shift();
+};
+addEventListener('error', e => note('page:', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno));
+addEventListener('unhandledrejection', e => note('page:', e.reason));
+function fail(why) {
+  note('stopped:', why);
+  if (broken) return;
+  broken = true;
+  const text = String(why && why.message || why);
+  const [title, hint] =
+    /webgl2/i.test(text) ? ['This browser can’t draw the game', 'It needs WebGL 2. A newer browser or phone, or the same page on a computer, will do.'] :
+    /graphics lost/.test(text) ? ['The phone ran short of graphics memory', 'Close a few other apps or tabs, then try again. Your friends are kept if this browser allows it.'] :
+    /memory|allocat|out of bounds/i.test(text) ? ['The phone ran short of memory', 'Close a few other apps or tabs, then try again.'] :
+    /download|fetch|load|network/i.test(text) ? ['The download stopped', 'Check the connection, then try again.'] :
+    ['Something went wrong', 'Try again. If it happens twice, a screenshot of this page helps.'];
+  $('why').textContent = title; $('hint').textContent = hint;
+  $('detail').textContent = about() + '\n' + log.slice(-12).join('\n');
+  $('broken').hidden = false;
+}
+$('again').onclick = () => location.reload();
+
+/* ---- the screen. The game is drawn small and shown two or three times as big, always by a whole number, so every
+   pixel stays square and the phone has less to do. PhoneMain.gd works out the rest from the canvas height. */
+const PHONE = window.PHONE = { turned: false, module: null, fail };
+const upright = () => innerHeight > innerWidth * 1.05;
+const hud = h => Math.max(1, Math.round(h / 255));
+function fit() {
+  if (!upright()) PHONE.turned = false;
+  const real = devicePixelRatio || 1;
+  let w = Math.round(innerWidth * real), h = Math.round(innerHeight * real);
+  if (PHONE.turned) [w, h] = [h, w];
+  let by = 1;
+  for (const d of [3, 2]) {
+    const tall = Math.floor(h / d);
+    if (tall >= 500 && tall / Math.floor(tall / 155) <= 215) { by = d; break; }
+  }
+  const s = hud(Math.floor(h / by));
+  const cw = Math.max(s, Math.floor(w / by / s) * s), ch = Math.max(s, Math.floor(h / by / s) * s);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  dot = by / real; size = [cw, ch];
+  const left = Math.floor((w - cw * by) / 2) / real, top = Math.floor((h - ch * by) / 2) / real;
+  canvas.style.width = cw * dot + 'px'; canvas.style.height = ch * dot + 'px';
+  canvas.style.transform = PHONE.turned ? `translate(${innerWidth - top}px,${left}px) rotate(90deg)` : `translate(${left}px,${top}px)`;
+  $('turn').hidden = !(started && upright() && !PHONE.turned);
+}
+addEventListener('resize', fit);
+addEventListener('orientationchange', () => setTimeout(fit, 250));
+if (window.visualViewport) visualViewport.addEventListener('resize', fit);
+$('tilt').onclick = () => { PHONE.turned = true; fit(); canvas.focus(); };
+for (const kind of ['gesturestart', 'contextmenu', 'dblclick']) document.addEventListener(kind, e => e.preventDefault());
+
+/* ---- keeping the game: this browser's own storage when there is one, else only until the page closes */
+const KEY = 'westwilds-1';
+let kept = '', keeps = false;
+try { kept = localStorage.getItem(KEY) || ''; localStorage.setItem(KEY + '-try', '1'); localStorage.removeItem(KEY + '-try'); keeps = true; } catch (e) { note('no storage here'); }
+let gl = '';
+const about = () => `${gl || 'no WebGL 2'} · ${innerWidth}x${innerHeight} at ${devicePixelRatio} · ${PHONE.turned ? 'turned by hand · ' : ''}${keeps ? 'keeps your game' : 'cannot keep your game'} · ${Math.round((Date.now() - T0) / 1000)} s · ${navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 110)}`;
+
+/* ---- what the game calls (PhoneMain.gd: JavaScriptBridge.get_interface("phone")) */
+/* 60 pictures a second at most (a 120 Hz screen would only drain the battery), or 30 */
+let beat = 1000 / 60, due = 0;
+const draw = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = f => draw(function turn(t) {
+  if (t < due - 2) return void draw(turn);
+  due = Math.max(due + beat, t - beat);
+  f(t);
+});
+window.phone = {
+  rate(n) { beat = 1000 / n; },
+  ready() { $('start').hidden = true; canvas.focus(); fit(); },
+  asleep: () => document.hidden || !$('turn').hidden,
+  insets() {
+    const e = getComputedStyle($('edge')), v = k => (parseFloat(e['padding' + k]) || 0) / dot;
+    const [l, t, r, b] = PHONE.turned ? ['Top', 'Right', 'Bottom', 'Left'] : ['Left', 'Top', 'Right', 'Bottom'];
+    return [v(l), v(t), v(r), v(b)].map(Math.round).join(',');
+  },
+  save(text) { kept = text; if (keeps) try { localStorage.setItem(KEY, text); } catch (e) { keeps = false; note('could not keep the game:', e); } },
+  load: () => kept,
+  forget() { kept = ''; try { localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ } },
+  about,
+  watching: () => location.hash === '#watch',
+  seen(text) { window.phoneSeen = text; },
+  errors: () => log.slice(-6).join('\n'),
+};
+
+/* ---- fetching: many pieces, one bar */
+const got = {};
+let want = 1;
+function bar() {
+  const k = Math.min(1, Object.values(got).reduce((a, b) => a + b, 0) / want);
+  $('fill').style.width = (k * 100).toFixed(1) + '%';
+  $('bar').setAttribute('aria-valuenow', Math.round(k * 100));
+  if (!running) $('say').textContent = `Packing the bag… ${Math.round(k * want / 1048576)} of ${Math.round(want / 1048576)} MB`;
+}
+async function piece([file, bytes], into, at) {
+  for (let go = 1; ; go++) {
+    try {
+      const r = await fetch(file);
+      if (!r.ok) throw new Error(`download of ${file}: ${r.status}`);
+      let n = 0;
+      const add = v => {
+        if (n + v.length > bytes) throw new Error(`download of ${file}: too long`);
+        into.set(v, at + n); n += v.length; got[file] = n; bar();
+      };
+      if (r.body && r.body.getReader) {
+        const reader = r.body.getReader();
+        for (;;) { const { done, value } = await reader.read(); if (done) break; add(value); }
+      } else add(new Uint8Array(await r.arrayBuffer()));
+      if (n !== bytes) throw new Error(`download of ${file}: ${n} of ${bytes} bytes`);
+      return;
+    } catch (e) {
+      note(e); got[file] = 0;
+      if (go >= 4) throw new Error('download stopped: ' + file);
+      await new Promise(r => setTimeout(r, 700 * go));
+    }
+  }
+}
+async function whole(what) {
+  const all = new Uint8Array(what.parts.reduce((a, p) => a + p[1], 0));
+  let at = 0;
+  const jobs = what.parts.map(p => { const job = [p, at]; at += p[1]; return job; });
+  const next = async () => { while (jobs.length) { const [p, a] = jobs.shift(); await piece(p, all, a); } };
+  await Promise.all([next(), next()]);
+  if (!what.gzip) return all;
+  if (!window.DecompressionStream) throw new Error('this browser cannot unpack the download');
+  return new Uint8Array(await new Response(new Blob([all]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('download stopped: ' + src)); document.head.append(s); });
+
+/* ---- from nothing to playing */
+let game;
+async function load() {
+  const test = document.createElement('canvas').getContext('webgl2');
+  if (!test || !window.WebAssembly) throw new Error('no webgl2');
+  const info = test.getExtension('WEBGL_debug_renderer_info');
+  gl = String(test.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : test.RENDERER)).slice(0, 60);
+  test.getExtension('WEBGL_lose_context')?.loseContext();
+  if (navigator.deviceMemory && navigator.deviceMemory < 2) note('little memory:', navigator.deviceMemory, 'GB');
+  const r = await fetch('files.json');
+  if (!r.ok) throw new Error('download of files.json: ' + r.status);
+  const files = await r.json();
+  want = [...files.engine.parts, ...files.game.parts].reduce((a, p) => a + p[1], 0);
+  const [engine, pack] = await Promise.all([whole(files.engine), whole(files.game), script('engine.js'), script('net.js')]);
+  running = true;
+  $('say').textContent = 'Waking the meadow…';
+  await new Promise(r => setTimeout(r, 30));
+  PHONE.module = await WebAssembly.compile(engine);
+  game = pack;
+  $('bar').hidden = true;
+  $('say').textContent = 'Best with the sound on, held sideways.';
+  $('go').hidden = false; $('go').focus();
+}
+$('go').onclick = async () => {
+  $('go').hidden = true; $('say').textContent = 'Opening the gate…';
+  started = true;
+  if (matchMedia('(pointer:coarse)').matches) try {        /* a bonus where it is allowed; the game does not need it */
+    await Promise.race([document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }), new Promise(r => setTimeout(r, 600))]);
+    await Promise.race([screen.orientation?.lock?.('landscape'), new Promise(r => setTimeout(r, 400))]);
+  } catch (e) { /* refused: fine */ }
+  fit();
+  try {
+    const engine = new Engine({
+      canvas, executable: 'engine', canvasResizePolicy: 0, persistentPaths: [], focusCanvas: true, args: ['--main-pack', 'phone.pck'],
+      onPrint: (...a) => console.log(...a),
+      onPrintError: (...a) => { note(...a); console.error(...a); },
+      onExit: code => fail('the game closed (' + code + ')'),
+    });
+    Engine.load('engine');
+    await engine.preloadFile(game, 'phone.pck');
+    game = null;
+    await engine.start({});
+  } catch (e) { fail(e); }
+};
+fit();
+load().catch(fail);
+}
+</script>
+</body>
+</html>
