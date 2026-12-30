@@ -10,16 +10,16 @@
   ]
  },
  "game": {
-  "size": 13540876,
+  "size": 14071004,
   "gzip": true,
   "parts": [
    [
-    "game-884fd73bz-0.bin",
+    "game-88fedb8cz-0.bin",
     10485760
    ],
    [
-    "game-884fd73bz-1.bin",
-    1700130
+    "game-88fedb8cz-1.bin",
+    2096304
    ]
   ]
  }
